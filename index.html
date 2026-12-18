@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#080d18">
+  <title>Electromagnetic Spectrum Emitter Simulator (2 GHz – 18 GHz)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      background:
+        radial-gradient(ellipse at 50% -20%, rgba(14, 116, 144, .17), transparent 48%),
+        #080d18;
+    }
+    .panel {
+      border: 1px solid rgba(148, 163, 184, .14);
+      background: rgba(15, 23, 42, .78);
+      box-shadow: 0 16px 50px rgba(0, 0, 0, .18);
+    }
+    .band-track {
+      background: linear-gradient(180deg, rgba(30, 41, 59, .48), rgba(2, 6, 23, .72));
+    }
+    .signal-bar { transition: height .25s ease, box-shadow .25s ease, background-color .25s ease; }
+    .band-hot { animation: band-pulse 1.15s ease-in-out infinite alternate; }
+    .threat-badge { animation: threat-pulse .9s ease-in-out infinite alternate; }
+    .receiver-cursor {
+      position: absolute;
+      z-index: 20;
+      pointer-events: none;
+      border-radius: .5rem;
+    }
+    .receiver-cursor-linear {
+      inset: 1px;
+      border: 2px solid #fbbf24;
+      box-shadow: inset 0 0 10px rgba(251, 191, 36, .3), 0 0 10px rgba(251, 191, 36, .55);
+    }
+    .receiver-cursor-q {
+      inset: 4px;
+      border: 2px solid #22d3ee;
+      box-shadow: inset 0 0 10px rgba(34, 211, 238, .45), 0 0 13px rgba(255, 255, 255, .8);
+    }
+    .receiver-cursor-q::after {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 10px;
+      height: 10px;
+      border: 1px solid #fff;
+      border-radius: 50%;
+      content: "";
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 8px #22d3ee;
+    }
+    #waterfall-cursors {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    @keyframes band-pulse {
+      from { filter: brightness(.9); }
+      to { filter: brightness(1.45); }
+    }
+    @keyframes threat-pulse {
+      from { box-shadow: 0 0 8px rgba(248, 113, 113, .2); }
+      to { box-shadow: 0 0 18px rgba(248, 113, 113, .65); }
+    }
+    canvas { image-rendering: pixelated; }
+  </style>
+</head>
+<body class="min-h-screen text-slate-100 antialiased">
+  <main class="mx-auto max-w-[1500px] px-4 py-6 sm:px-6 lg:px-8">
+    <!-- A clear title and three direct controls make the simulation easy to start. -->
+    <header class="mb-6 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+      <div>
+        <div class="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[.22em] text-cyan-300">
+          <span class="h-2 w-2 rounded-full bg-cyan-400 shadow-[0_0_10px_#22d3ee]"></span>
+          Live synthetic RF environment
+        </div>
+        <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">Electromagnetic Spectrum Emitter Simulator <span class="text-cyan-300">(2 GHz – 18 GHz)</span></h1>
+        <p class="mt-1 text-sm text-slate-400">2 GHz – 18 GHz <span class="mx-1 text-slate-600">/</span> 16 frequency bands <span class="mx-1 text-slate-600">/</span> one update every 300 ms</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="play-button" class="rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-300">▶ Play</button>
+        <button id="pause-button" class="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-200 transition hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-500">Ⅱ Pause</button>
+        <button id="reset-button" class="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-200 transition hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-500">↻ Reset</button>
+        <span id="connection-status" class="ml-1 inline-flex items-center gap-2 text-xs text-amber-300" aria-live="polite">
+          <span class="h-2 w-2 rounded-full bg-amber-400"></span> Connecting
+        </span>
+      </div>
+    </header>
+
+    <section class="panel mb-5 rounded-2xl p-4 sm:p-5" aria-labelledby="spectrum-heading">
+      <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 id="spectrum-heading" class="text-lg font-semibold">16-band live spectrum</h2>
+          <p class="mt-1 text-xs text-slate-400">A brighter, taller bar means a stronger signal in that frequency band.</p>
+        </div>
+        <div class="flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-300">
+          <span class="inline-flex items-center gap-1.5"><i class="h-2 w-2 rounded-full bg-cyan-400"></i> Drone link · P1</span>
+          <span class="inline-flex items-center gap-1.5"><i class="h-2 w-2 rounded-full bg-amber-400"></i> Search radar · P2</span>
+          <span class="inline-flex items-center gap-1.5"><i class="h-2 w-2 rounded-full bg-emerald-400"></i> Tactical comms · P3</span>
+          <span class="inline-flex items-center gap-1.5"><i class="h-2 w-2 rounded-full bg-red-400"></i> Fire-control · P5</span>
+        </div>
+      </div>
+      <div class="overflow-x-auto pb-2">
+        <div id="bands" class="grid min-w-[760px] gap-2" style="grid-template-columns: repeat(16, minmax(0, 1fr))"></div>
+      </div>
+    </section>
+
+    <section class="panel mb-5 rounded-2xl p-4 sm:p-5" aria-labelledby="waterfall-heading">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 id="waterfall-heading" class="text-lg font-semibold">Signal history</h2>
+          <p class="mt-1 text-xs text-slate-400">Each new time tick is added at the top; older signals flow downward.</p>
+        </div>
+        <span class="text-xs text-slate-500">Frequency: low → high</span>
+      </div>
+      <div class="relative overflow-hidden rounded-lg border border-slate-800 bg-slate-950">
+        <canvas id="waterfall" class="block h-48 w-full sm:h-56" aria-label="Scrolling waterfall view of signal activity"></canvas>
+        <canvas id="waterfall-cursors" aria-hidden="true"></canvas>
+      </div>
+      <div class="mt-2 flex justify-between text-[10px] uppercase tracking-wider text-slate-500">
+        <span>2.5 GHz · Band 00</span><span>17.5 GHz · Band 15</span>
+      </div>
+    </section>
+
+    <section class="panel mb-5 rounded-2xl p-4 sm:p-5" aria-labelledby="comparison-heading">
+      <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 id="comparison-heading" class="text-lg font-semibold">Live scanner performance comparison</h2>
+          <p class="mt-1 text-xs text-slate-400">Each receiver observes one band per tick; the Q-Learning scanner adapts its next band from scan history.</p>
+        </div>
+        <div class="flex flex-wrap gap-3 text-[10px] font-semibold uppercase tracking-wide">
+          <span class="text-amber-300">Amber · Linear sweep</span>
+          <span class="text-cyan-300">Cyan/white · Q-Learning</span>
+        </div>
+      </div>
+      <div class="grid gap-4 md:grid-cols-2">
+        <article class="rounded-xl border border-amber-400/30 bg-amber-950/10 p-4">
+          <div class="mb-4 flex items-center justify-between gap-2">
+            <h3 class="font-semibold text-amber-200">Linear Sequential Scanner</h3>
+            <span class="rounded-full border border-amber-400/40 px-2 py-1 text-[10px] font-semibold text-amber-300">BLIND SWEEP</span>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div class="rounded-lg bg-slate-950/70 p-3"><div class="text-[10px] uppercase text-slate-500">Current band</div><div id="sequential-band" class="mt-1 font-mono text-xl font-bold text-amber-300">—</div></div>
+            <div class="rounded-lg bg-slate-950/70 p-3"><div class="text-[10px] uppercase text-slate-500">Total hits</div><div id="sequential-hits" class="mt-1 font-mono text-xl font-bold">0</div></div>
+            <div class="rounded-lg bg-slate-950/70 p-3"><div class="text-[10px] uppercase text-slate-500">Critical threats caught</div><div id="sequential-critical" class="mt-1 font-mono text-lg font-bold">0 / 0</div></div>
+            <div class="rounded-lg bg-slate-950/70 p-3"><div class="text-[10px] uppercase text-slate-500">Critical miss rate</div><div id="sequential-miss-rate" class="mt-1 font-mono text-xl font-bold">0.00%</div></div>
+          </div>
+        </article>
+        <article class="rounded-xl border border-cyan-400/30 bg-cyan-950/10 p-4">
+          <div class="mb-4 flex items-center justify-between gap-2">
+            <h3 class="font-semibold text-cyan-100">Q-Learning Smart Scanner</h3>
+            <span class="rounded-full border border-cyan-300/40 px-2 py-1 text-[10px] font-semibold text-cyan-200">ADAPTIVE</span>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div class="rounded-lg bg-slate-950/70 p-3"><div class="text-[10px] uppercase text-slate-500">Current band</div><div class="mt-1 flex items-center gap-2"><span id="q-band" class="font-mono text-xl font-bold text-cyan-200">—</span><span id="q-jump" class="hidden rounded bg-cyan-300/15 px-1.5 py-0.5 text-[9px] font-bold text-cyan-200">JUMP</span></div></div>
+            <div class="rounded-lg bg-slate-950/70 p-3"><div class="text-[10px] uppercase text-slate-500">Total hits</div><div id="q-hits" class="mt-1 font-mono text-xl font-bold">0</div></div>
+            <div class="rounded-lg bg-slate-950/70 p-3"><div class="text-[10px] uppercase text-slate-500">Critical threats caught</div><div id="q-critical" class="mt-1 font-mono text-lg font-bold">0 / 0</div></div>
+            <div class="rounded-lg bg-slate-950/70 p-3"><div class="text-[10px] uppercase text-slate-500">Critical miss rate</div><div id="q-miss-rate" class="mt-1 font-mono text-xl font-bold">0.00%</div></div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <div class="grid gap-5 lg:grid-cols-[minmax(0,1.7fr)_minmax(280px,1fr)]">
+      <section class="panel rounded-2xl p-4 sm:p-5" aria-labelledby="emitters-heading">
+        <div class="mb-4 flex items-center justify-between gap-3">
+          <div>
+            <h2 id="emitters-heading" class="text-lg font-semibold">Signals detected this tick</h2>
+            <p class="mt-1 text-xs text-slate-400">Friendly descriptions of emitters transmitting right now.</p>
+          </div>
+          <span id="active-count" class="rounded-full bg-slate-800 px-2.5 py-1 text-xs text-slate-300">0 active</span>
+        </div>
+        <div id="emitter-cards" class="grid gap-3 sm:grid-cols-2"></div>
+        <div id="empty-state" class="rounded-xl border border-dashed border-slate-700 px-4 py-8 text-center text-sm text-slate-500">
+          Waiting for the first signal. Press Play to watch emitters transmit.
+        </div>
+      </section>
+
+      <aside class="space-y-5">
+        <section class="panel rounded-2xl p-4 sm:p-5" aria-labelledby="summary-heading">
+          <h2 id="summary-heading" class="mb-4 text-lg font-semibold">Simulation summary</h2>
+          <div class="grid grid-cols-1 gap-3">
+            <div class="rounded-xl bg-slate-900/80 p-4">
+              <div class="text-xs text-slate-400">Current tick</div>
+              <div id="tick-count" class="mt-1 font-mono text-2xl font-semibold tabular-nums">0</div>
+            </div>
+            <div class="rounded-xl bg-slate-900/80 p-4">
+              <div class="text-xs text-slate-400">Total signals emitted</div>
+              <div id="signal-count" class="mt-1 font-mono text-2xl font-semibold tabular-nums">0</div>
+            </div>
+            <div class="rounded-xl border border-red-500/20 bg-red-950/20 p-4">
+              <div class="text-xs text-red-300">Critical radar bursts detected</div>
+              <div id="threat-count" class="mt-1 font-mono text-2xl font-semibold tabular-nums text-red-200">0</div>
+            </div>
+          </div>
+          <p class="mt-4 text-[11px] leading-relaxed text-slate-500">This is a synthetic educational simulation. Signal activity is generated locally by the included emitter model.</p>
+        </section>
+        <section class="panel rounded-2xl p-4 sm:p-5">
+          <h2 class="mb-3 text-sm font-semibold text-slate-200">Reading the waterfall</h2>
+          <div class="space-y-2 text-xs leading-relaxed text-slate-400">
+            <p><span class="font-medium text-cyan-300">Cool colors</span> show low-priority telemetry. <span class="font-medium text-amber-300">Amber</span> shows rotating radar sweeps.</p>
+            <p><span class="font-medium text-emerald-300">Green</span> marks tactical frequency hops. <span class="font-medium text-red-300">Red</span> indicates a critical fire-control lock.</p>
+            <p>Darker cells are quiet or near the receiver noise floor.</p>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <script>
+    const palette = {
+      1: { color: "#22d3ee", soft: "rgba(34, 211, 238, .16)", label: "Steady Drone Link" },
+      2: { color: "#fbbf24", soft: "rgba(251, 191, 36, .16)", label: "Rotating Beam Sweep" },
+      3: { color: "#34d399", soft: "rgba(52, 211, 153, .16)", label: "Frequency Hopping" },
+      5: { color: "#f87171", soft: "rgba(248, 113, 113, .18)", label: "Sudden Missile Lock-On" }
+    };
+    const bandsContainer = document.getElementById("bands");
+    const bandElements = [];
+    const waterfall = document.getElementById("waterfall");
+    const waterContext = waterfall.getContext("2d");
+    const waterfallCursors = document.getElementById("waterfall-cursors");
+    const cursorContext = waterfallCursors.getContext("2d");
+    let socket;
+    let reconnectTimer;
+    let previousQBand = null;
+
+    // Build the 16 frequency meters once; incoming frames only update their values.
+    for (let band = 0; band < 16; band += 1) {
+      const wrapper = document.createElement("div");
+      wrapper.className = "relative text-center";
+      wrapper.innerHTML = `
+        <div class="mb-1 flex h-5 items-center justify-center">
+          <span class="threat-badge hidden rounded px-1 py-0.5 text-[8px] font-black tracking-wide text-white">THREAT LOCK</span>
+        </div>
+        <div class="band-track relative flex h-36 items-end overflow-hidden rounded-lg border border-slate-800/80 p-1 sm:h-44">
+          <div class="signal-bar absolute inset-x-1 bottom-1 h-0 rounded-t-md opacity-85"></div>
+          <div class="receiver-cursor receiver-cursor-linear hidden" aria-hidden="true"></div>
+          <div class="receiver-cursor receiver-cursor-q hidden" aria-hidden="true"></div>
+          <div class="absolute inset-x-0 bottom-2 text-[9px] text-slate-500"></div>
+        </div>
+        <div class="mt-2 font-mono text-[10px] font-semibold text-slate-300">Band ${String(band).padStart(2, "0")}</div>
+        <div class="mt-0.5 text-[9px] text-slate-500">${(2.5 + band).toFixed(1)} GHz</div>`;
+      bandsContainer.appendChild(wrapper);
+      bandElements.push({
+        bar: wrapper.querySelector(".signal-bar"),
+        badge: wrapper.querySelector(".threat-badge"),
+        track: wrapper.querySelector(".band-track"),
+        linearCursor: wrapper.querySelector(".receiver-cursor-linear"),
+        qCursor: wrapper.querySelector(".receiver-cursor-q")
+      });
+    }
+
+    function resizeWaterfall() {
+      const rect = waterfall.getBoundingClientRect();
+      const ratio = window.devicePixelRatio || 1;
+      waterfall.width = Math.max(1, Math.floor(rect.width * ratio));
+      waterfall.height = Math.max(1, Math.floor(rect.height * ratio));
+      waterfallCursors.width = waterfall.width;
+      waterfallCursors.height = waterfall.height;
+      waterContext.setTransform(ratio, 0, 0, ratio, 0, 0);
+      cursorContext.setTransform(ratio, 0, 0, ratio, 0, 0);
+      waterContext.fillStyle = "#020617";
+      waterContext.fillRect(0, 0, rect.width, rect.height);
+      cursorContext.clearRect(0, 0, rect.width, rect.height);
+    }
+    window.addEventListener("resize", resizeWaterfall);
+    resizeWaterfall();
+
+    function colorForPriority(priority) {
+      return (palette[priority] || {}).color || "#64748b";
+    }
+
+    // New signal rows are painted at the top; shifting the canvas preserves a readable trail.
+    function addWaterfallRow(frame) {
+      const width = waterfall.clientWidth;
+      const height = waterfall.clientHeight;
+      const rowHeight = 3;
+      const ratio = window.devicePixelRatio || 1;
+      waterContext.drawImage(waterfall, 0, 0, waterfall.width, waterfall.height - rowHeight * ratio, 0, rowHeight, width, height - rowHeight);
+      const cellWidth = width / 16;
+      for (let band = 0; band < 16; band += 1) {
+        const priority = frame.priority_mask[band];
+        const power = frame.band_power_dbm[band];
+        const intensity = Math.max(0, Math.min(1, (power + 95) / 65));
+        if (priority) {
+          waterContext.globalAlpha = 0.35 + intensity * 0.65;
+          waterContext.fillStyle = colorForPriority(priority);
+        } else {
+          waterContext.globalAlpha = 0.07 + intensity * 0.12;
+          waterContext.fillStyle = "#64748b";
+        }
+        waterContext.fillRect(band * cellWidth, 0, Math.ceil(cellWidth), rowHeight - 1);
+      }
+      waterContext.globalAlpha = 1;
+    }
+
+    function drawWaterfallCursors(scanners) {
+      const width = waterfall.clientWidth;
+      const height = waterfall.clientHeight;
+      const cellWidth = width / 16;
+      cursorContext.clearRect(0, 0, width, height);
+      const sequentialBand = scanners.sequential.last_scanned_band;
+      const qBand = scanners.q_learning.last_scanned_band;
+      if (sequentialBand !== null) {
+        cursorContext.strokeStyle = "#fbbf24";
+        cursorContext.lineWidth = 2;
+        cursorContext.strokeRect(sequentialBand * cellWidth + 1, 1, cellWidth - 2, height - 2);
+      }
+      if (qBand !== null) {
+        cursorContext.strokeStyle = "#22d3ee";
+        cursorContext.lineWidth = 2;
+        cursorContext.shadowColor = "#fff";
+        cursorContext.shadowBlur = 7;
+        cursorContext.strokeRect(qBand * cellWidth + 3, 3, cellWidth - 6, height - 6);
+        cursorContext.shadowBlur = 0;
+      }
+    }
+
+    function updateBands(frame) {
+      bandElements.forEach((element, index) => {
+        const priority = frame.priority_mask[index];
+        const power = frame.band_power_dbm[index];
+        const height = Math.max(2, Math.min(100, ((power + 95) / 65) * 100));
+        const color = priority ? colorForPriority(priority) : "#475569";
+        element.bar.style.height = `${height}%`;
+        element.bar.style.backgroundColor = color;
+        element.bar.style.boxShadow = priority ? `0 0 14px ${color}` : "none";
+        element.bar.classList.toggle("band-hot", priority === 5);
+        element.badge.classList.toggle("hidden", priority !== 5);
+        element.badge.style.backgroundColor = "#dc2626";
+        element.track.style.borderColor = priority ? `${color}66` : "";
+      });
+    }
+
+    function friendlyName(id) {
+      return id.replaceAll("_", " ").toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase());
+    }
+
+    function showEmitters(pulses) {
+      const cards = document.getElementById("emitter-cards");
+      const emptyState = document.getElementById("empty-state");
+      cards.replaceChildren();
+      document.getElementById("active-count").textContent = `${pulses.length} active`;
+      emptyState.classList.toggle("hidden", pulses.length > 0);
+
+      pulses.forEach((pulse) => {
+        const style = palette[pulse.priority] || { color: "#94a3b8", soft: "rgba(148, 163, 184, .12)", label: "Signal detected" };
+        const card = document.createElement("article");
+        card.className = "rounded-xl border p-3";
+        card.style.borderColor = `${style.color}44`;
+        card.style.backgroundColor = style.soft;
+        card.innerHTML = `
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <h3 class="truncate text-sm font-semibold text-slate-100">${friendlyName(pulse.emitter_id)}</h3>
+              <p class="mt-0.5 text-xs text-slate-400">${pulse.emitter_type}</p>
+            </div>
+            <span class="shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold" style="color:${style.color};background:${style.soft}">P${pulse.priority}</span>
+          </div>
+          <div class="mt-3 flex items-end justify-between gap-2">
+            <div><div class="text-[10px] uppercase tracking-wider text-slate-500">Frequency</div><div class="mt-0.5 font-mono text-xs text-slate-200">${Number(pulse.center_freq_ghz).toFixed(3)} GHz</div></div>
+            <div class="text-right"><div class="text-[10px] uppercase tracking-wider text-slate-500">Strength</div><div class="mt-0.5 font-mono text-xs text-slate-200">${Number(pulse.power_dbm).toFixed(2)} dBm</div></div>
+          </div>
+          <div class="mt-3 border-t border-white/10 pt-2 text-xs font-medium" style="color:${style.color}">${style.label}</div>`;
+        cards.appendChild(card);
+      });
+    }
+
+    function clearDisplay() {
+      document.getElementById("tick-count").textContent = "0";
+      document.getElementById("signal-count").textContent = "0";
+      document.getElementById("threat-count").textContent = "0";
+      showEmitters([]);
+      document.getElementById("sequential-band").textContent = "—";
+      document.getElementById("sequential-hits").textContent = "0";
+      document.getElementById("sequential-critical").textContent = "0 / 0";
+      document.getElementById("sequential-miss-rate").textContent = "0.00%";
+      document.getElementById("q-band").textContent = "—";
+      document.getElementById("q-hits").textContent = "0";
+      document.getElementById("q-critical").textContent = "0 / 0";
+      document.getElementById("q-miss-rate").textContent = "0.00%";
+      document.getElementById("q-jump").classList.add("hidden");
+      previousQBand = null;
+      bandElements.forEach(({ bar, badge, track, linearCursor, qCursor }) => {
+        bar.style.height = "2%";
+        bar.style.backgroundColor = "#475569";
+        bar.style.boxShadow = "none";
+        bar.classList.remove("band-hot");
+        badge.classList.add("hidden");
+        track.style.borderColor = "";
+        linearCursor.classList.add("hidden");
+        qCursor.classList.add("hidden");
+      });
+      resizeWaterfall();
+    }
+
+    function renderComparison(scanners) {
+      const sequential = scanners.sequential;
+      const qLearning = scanners.q_learning;
+      document.getElementById("sequential-band").textContent = `Band ${String(sequential.last_scanned_band).padStart(2, "0")}`;
+      document.getElementById("sequential-hits").textContent = String(sequential.total_intercepts);
+      document.getElementById("sequential-critical").textContent = `${sequential.critical_threats_caught} / ${sequential.total_critical_threats}`;
+      document.getElementById("sequential-miss-rate").textContent = `${Number(sequential.critical_miss_rate).toFixed(2)}%`;
+      document.getElementById("q-band").textContent = `Band ${String(qLearning.last_scanned_band).padStart(2, "0")}`;
+      document.getElementById("q-hits").textContent = String(qLearning.total_intercepts);
+      document.getElementById("q-critical").textContent = `${qLearning.critical_threats_caught} / ${qLearning.total_critical_threats}`;
+      document.getElementById("q-miss-rate").textContent = `${Number(qLearning.critical_miss_rate).toFixed(2)}%`;
+      const jumped = previousQBand !== null && qLearning.last_scanned_band !== (previousQBand + 1) % 16;
+      document.getElementById("q-jump").classList.toggle("hidden", !jumped);
+      previousQBand = qLearning.last_scanned_band;
+      bandElements.forEach((element, index) => {
+        element.linearCursor.classList.toggle("hidden", index !== sequential.last_scanned_band);
+        element.qCursor.classList.toggle("hidden", index !== qLearning.last_scanned_band);
+      });
+    }
+
+    function renderFrame(frame) {
+      document.getElementById("tick-count").textContent = String(frame.tick);
+      document.getElementById("signal-count").textContent = String(frame.total_signals);
+      document.getElementById("threat-count").textContent = String(frame.critical_bursts);
+      updateBands(frame);
+      addWaterfallRow(frame);
+      renderComparison(frame.scanners);
+      drawWaterfallCursors(frame.scanners);
+      showEmitters(frame.pdws);
+    }
+
+    function setConnectionState(connected) {
+      const status = document.getElementById("connection-status");
+      status.innerHTML = connected
+        ? '<span class="h-2 w-2 rounded-full bg-emerald-400"></span> Connected'
+        : '<span class="h-2 w-2 rounded-full bg-amber-400"></span> Reconnecting';
+      status.className = `ml-1 inline-flex items-center gap-2 text-xs ${connected ? "text-emerald-300" : "text-amber-300"}`;
+    }
+
+    function connect() {
+      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      socket = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      socket.addEventListener("open", () => {
+        setConnectionState(true);
+        socket.send("PLAY");
+      });
+      socket.addEventListener("message", (event) => {
+        const message = JSON.parse(event.data);
+        if (message.type === "frame") renderFrame(message);
+        if (message.type === "reset") clearDisplay();
+        if (message.type === "error") console.error(message.message);
+      });
+      socket.addEventListener("close", () => {
+        setConnectionState(false);
+        clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(connect, 1500);
+      });
+      socket.addEventListener("error", () => socket.close());
+    }
+
+    function sendCommand(command) {
+      if (socket && socket.readyState === WebSocket.OPEN) socket.send(command);
+    }
+    document.getElementById("play-button").addEventListener("click", () => sendCommand("PLAY"));
+    document.getElementById("pause-button").addEventListener("click", () => sendCommand("PAUSE"));
+    document.getElementById("reset-button").addEventListener("click", () => {
+      sendCommand("RESET");
+      clearDisplay();
+    });
+    connect();
+  </script>
+</body>
+</html>
